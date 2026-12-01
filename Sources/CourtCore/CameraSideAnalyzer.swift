@@ -295,7 +295,10 @@ public final class CameraSideAnalyzer: @unchecked Sendable {
         var work = Work(pts: pts, streamID: streamID, pixels: copy, slot: copy == nil || poseOnly ? nil : 0, restart: restart, submitted: now,
                         small: small, sourceWidth: CVPixelBufferGetWidth(pixelBuffer), sourceHeight: CVPixelBufferGetHeight(pixelBuffer))
         work.updateInterval = updateInterval; work.poseOnly = poseOnly; work.readPoses = readPoses
-        if readPoses, !restart, let receiver, receiver.stream == streamID, (receiver.start...receiver.end).contains(pts),
+        // Receiver crop must not share the region-pose backlog gate: once a serve window is
+        // open, far-bounce RGB is still required when pending > poseBacklogFrames (v29 shed
+        // poses only). Coupling them drops indoor serve bounce/speed under mild load.
+        if !restart, let receiver, receiver.stream == streamID, (receiver.start...receiver.end).contains(pts),
            let rgb = scaler.scale(pixelBuffer, crop: receiver.crop) {
             work.receiver = (receiver, rgb)
         }
