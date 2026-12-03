@@ -1293,6 +1293,62 @@ final class IndependentShotPipelineTests: XCTestCase {
         XCTAssertNil(IndependentBallEvents.tossCut(points(.init(p: SIMD3<Double>(-1, 24, 1.6), v: SIMD3<Double>(0, 0.2, 5)), frames: 60)[...]))
     }
 
+    /// Observed-serve recovery: a far fragment first seen after the 0.35 s claim window must not stay as a
+    /// rally stroke beside the pose serve. Leaving both publishes conflicting Hawk-Eye geometry (baseline IN
+    /// vs service-box OUT on a deep miss).
+    func testObservedServeAbsorbsLateFarFragmentSoHawkEyeUsesServiceBox() throws {
+        let tc = 10.0
+        let deep = 19.5   // past singles service line (~18.29) but inside baseline → rally IN, serve OUT
+        func serveRow() -> IndependentShotResult {
+            let frame = Int((tc * 60).rounded())
+            var s = IndependentShotResult(hitKind: "observed serve swing", hitterFound: true, bounceFound: true,
+                                          contactUV: [640, 400], hitterSide: "near", tHit: tc, nObs: 8,
+                                          firstFrame: frame, lastFrame: frame)
+            s.segment = 0; s.stroke = "发球"; s.poseServe = true; s.poseContact = tc; s.contactT = tc
+            s.bounceGround = [1.0, deep]; s.tBounce = tc + 0.72; s.accepted = true
+            s.fitHit = [1.0, 0.3, 2.6]; s.speedKmh = 150; s.bounceFound = true; s.speedAnchor = .serveBounce
+            return s
+        }
+        func lateFragment(firstSeen: Double) -> IndependentShotResult {
+            var s = IndependentShotResult(hitKind: "first observation", hitterFound: true, bounceFound: true,
+                                          contactUV: [700, 500], hitterSide: "near", tHit: firstSeen, nObs: 10,
+                                          firstFrame: Int(firstSeen * 60), lastFrame: Int(firstSeen * 60) + 18)
+            s.segment = 0; s.stroke = "正手"; s.accepted = true; s.speedKmh = 96
+            s.bounceGround = [1.0, deep]; s.tBounce = firstSeen + 0.2; s.fitHit = [1.0, 0.3, 2.6]
+            return s
+        }
+
+        var shots = [lateFragment(firstSeen: tc + 0.55), serveRow()]
+        XCTAssertGreaterThan(0.55, 0.35, "fragment is outside the historical nearby window")
+        XCTAssertTrue(IndependentShotPipeline.keeps(shots[0]))
+        IndependentShotPipeline.absorbObservedServeTwins(around: tc, until: tc + 0.72, serveIndex: 1,
+                                                         segment: 0, shots: &shots)
+        XCTAssertNil(shots[0].bounceGround)
+        XCTAssertNil(shots[0].stroke)
+        XCTAssertFalse(IndependentShotPipeline.keeps(shots[0]), "absorbed twin must not publish")
+        XCTAssertTrue(IndependentShotPipeline.keeps(shots[1]))
+
+        let settings = HawkEyeSettings(enabled: true, format: .singles, farHalf: true)
+        let stream = UUID()
+        let published = IndependentShotPipeline.rows(from: shots, streamID: stream)
+        XCTAssertEqual(published.count, 1)
+        XCTAssertEqual(published[0].stroke, .serve)
+        let judged = HawkEye.annotate(published[0], settings: settings)
+        XCTAssertEqual(judged.bounce?.hawkEye?.call, .out)
+        XCTAssertEqual(judged.bounce?.hawkEye?.line, .serviceLine)
+        XCTAssertEqual(judged.bounce?.hawkEye?.serve, true)
+
+        // A far return after the serve landing is not the outgoing ball — leave it alone.
+        var withReturn = [lateFragment(firstSeen: tc + 0.55), serveRow()]
+        var ret = lateFragment(firstSeen: tc + 1.1)
+        ret.hitterSide = "far"; ret.bounceGround = [1.0, 4.0]; ret.stroke = "正手"
+        withReturn.append(ret)
+        IndependentShotPipeline.absorbObservedServeTwins(around: tc, until: tc + 0.72, serveIndex: 1,
+                                                         segment: 0, shots: &withReturn)
+        XCTAssertEqual(withReturn[2].stroke, "正手")
+        XCTAssertEqual(withReturn[2].bounceGround, [1.0, 4.0])
+    }
+
     /// A rally flight published before a reset is not history for the serve rules after it.
     func testServeAfterAResetIgnoresTheEarlierRally() throws {
         let cam = IndependentProjector(camera)

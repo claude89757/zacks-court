@@ -341,24 +341,36 @@ public enum IndependentShotPipeline {
                     receiverLandings[tc] = receiverLanding(receiver, camera: cameras[k], contact: tc)
                         ?? IndependentReceiverBounce.find(in: local, contact: tc, camera: cameras[k])
                 }
-                let nearby = shots.indices.filter { shots[$0].segment == k && abs((shots[$0].contactT ?? shots[$0].tHit) - tc) < 0.35 }
+                // Claim window matches PoseServe.seenTo: a ball first reacquired just past the old 0.35 s
+                // gate is still the same serve. Later fragments are absorbed after naming the serve.
+                let nearby = shots.indices.filter {
+                    shots[$0].segment == k && abs((shots[$0].contactT ?? shots[$0].tHit) - tc) < observedServeNearby
+                }
                 guard !nearby.contains(where: { shots[$0].stroke == "发球" && shots[$0].poseContact != nil }),
                       receiverLandings[tc] != nil || IndependentStrokeRules.sawToss(before: tc, hand: hand, candidates: wide,
                                                                                   camera: cameras[k], segmentStart: segments[k].start) else { continue }
+                let serveIndex: Int
                 if let i = nearby.min(by: { abs(shots[$0].tHit - tc) < abs(shots[$1].tHit - tc) }) {
                     // A failed 3D fit also appears in this list; letting it claim the swing silently
                     // loses the row when the fit is filtered. Use its identity for the observed serve.
                     guard shots[i].reportedSpeedKmh == nil || shots[i].stroke == "发球" else { continue }
                     shots[i].stroke = "发球"; shots[i].poseServe = true; shots[i].hitterSide = "near"
                     shots[i].poseContact = tc; shots[i].contactT = tc; shots[i].poseHand = [hand.x, hand.y]
-                    continue
+                    serveIndex = i
+                } else {
+                    let frame = Int((tc * 60).rounded())
+                    var s = IndependentShotResult(hitKind: "observed serve swing", hitterFound: true, bounceFound: false,
+                                                  contactUV: [hand.x, hand.y], hitterSide: "near", tHit: tc, nObs: 0,
+                                                  firstFrame: frame, lastFrame: frame)
+                    s.segment = k; s.stroke = "发球"; s.poseServe = true; s.poseContact = tc; s.poseHand = [hand.x, hand.y]
+                    shots.append(s)
+                    serveIndex = shots.count - 1
                 }
-                let frame = Int((tc * 60).rounded())
-                var s = IndependentShotResult(hitKind: "observed serve swing", hitterFound: true, bounceFound: false,
-                                              contactUV: [hand.x, hand.y], hitterSide: "near", tHit: tc, nObs: 0,
-                                              firstFrame: frame, lastFrame: frame)
-                s.segment = k; s.stroke = "发球"; s.poseServe = true; s.poseContact = tc; s.poseHand = [hand.x, hand.y]
-                shots.append(s)
+                // Indoor wall gap: the outgoing ball is often reacquired only after nearby/poseServeShot
+                // windows, kept as a rally stroke with its far bounce. That twin must not stay published
+                // beside the observed serve (Hawk-Eye baseline vs service box).
+                absorbObservedServeTwins(around: tc, until: receiverLandings[tc]?.t, serveIndex: serveIndex,
+                                         segment: k, shots: &shots)
             }
         }
         for i in shots.indices where shots[i].stroke == "发球" {
@@ -624,6 +636,45 @@ public enum IndependentShotPipeline {
         s.speedContact = r.fitHit; s.speedContactTime = r.tHit
         if r.speedAnchor == .serveBounce {
             s.bounceFound = true; s.bounceGround = r.bounceGround; s.tBounce = r.tBounce
+        }
+    }
+
+    /// Hit/contact proximity used to claim an observed-serve swing onto an existing flight (seconds).
+    static let observedServeNearby = IndependentStrokeRules.PoseServe.seenTo
+
+    /// Drop reacquired far fragments of an observed serve so they are not published as a second stroke.
+    /// `until` is the serve's landing time when known (receiver crop); otherwise a serve-flight upper bound.
+    static func absorbObservedServeTwins(around tc: Double, until bounceT: Double?, serveIndex: Int, segment: Int,
+                                         shots: inout [IndependentShotResult]) {
+        let netY = IndependentCourt.netY
+        let end = bounceT ?? (tc + IndependentStrokeRules.Swing.flight.upperBound)
+        for j in shots.indices where j != serveIndex && shots[j].segment == segment {
+            guard shots[j].poseServe != true, shots[j].stroke != "发球" else { continue }
+            // Returns and far-end strokes are not the near server's outgoing ball.
+            guard shots[j].hitterSide != "far" else { continue }
+            let tHit = shots[j].tHit
+            let firstSeen = Double(shots[j].firstFrame) / IndependentShotFlights.fps
+            guard firstSeen >= tc - 0.02 || tHit >= tc - 0.02 else { continue }
+            guard firstSeen <= end + 0.05, tHit <= end + 0.15 else { continue }
+            let farBounce = shots[j].bounceGround.map { $0.count >= 2 && $0[1] > netY } ?? false
+            // Late reacquisition past the old 0.35 s claim window, or a failed fit still beside the serve.
+            let lateFragment = firstSeen > tc + 0.35 || tHit > tc + 0.35
+            let failedNear = shots[j].reportedSpeedKmh == nil
+                && abs((shots[j].contactT ?? tHit) - tc) < observedServeNearby
+            guard (farBounce && lateFragment) || failedNear else { continue }
+            // Strip publishable anchors so keeps() drops the twin; Hawk-Eye then only sees the serve.
+            shots[j].bounceGround = nil
+            shots[j].tBounce = nil
+            shots[j].bounceFound = false
+            shots[j].bounceSigma = nil
+            shots[j].speedKmh = nil
+            shots[j].vInstKmh = nil
+            shots[j].landSpeedKmh = nil
+            shots[j].accepted = false
+            shots[j].fitHit = nil
+            shots[j].speedContact = nil
+            shots[j].landEstimate = nil
+            shots[j].stroke = nil
         }
     }
 
