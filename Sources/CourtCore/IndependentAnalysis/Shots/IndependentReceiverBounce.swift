@@ -20,8 +20,10 @@ enum IndependentReceiverBounce {
                   before.velocity.x * after.velocity.x >= -1.5,
                   simd_length(after.velocity) <= 1.35 * simd_length(before.velocity) + 1 else { continue }
             if let b = best {
-                // Neighbouring samples can describe one bend. Two different bounces are ambiguous.
-                guard abs(b.point.time - point.time) <= 6, hypot(b.point.u - point.u, b.point.v - point.v) < 30 else { return nil }
+                // Neighbouring samples can describe one bend — keep the stronger neighbour.
+                // A later, distant rebound (second bounce) is not ambiguous with the first;
+                // returning nil here dropped indoor far landings that already had a clear first bounce.
+                guard abs(b.point.time - point.time) <= 6, hypot(b.point.u - point.u, b.point.v - point.v) < 30 else { continue }
                 if b.total > before.samples + after.samples || (b.total == before.samples + after.samples && b.point.v >= point.v) { continue }
             }
             best = (point, ground, before.samples, before.samples + after.samples)

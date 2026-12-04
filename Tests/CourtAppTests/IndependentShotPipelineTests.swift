@@ -76,7 +76,12 @@ final class IndependentShotPipelineTests: XCTestCase {
         let bounce = try XCTUnwrap(IndependentReceiverBounce.find(in: observed, contact: 10, camera: cam))
         XCTAssertEqual(bounce.t, 10.7, accuracy: 0.001)
         XCTAssertLessThan(simd_distance(bounce.ground, world), 0.01)
-        XCTAssertNil(IndependentReceiverBounce.find(in: observed + arc(at: 670, steps: -6...5), contact: 10, camera: cam))
+        // A later second bounce must not erase the first clear landing.
+        let withSecond = try XCTUnwrap(
+            IndependentReceiverBounce.find(in: observed + arc(at: 670, steps: -6...5), contact: 10, camera: cam)
+        )
+        XCTAssertEqual(withSecond.t, bounce.t, accuracy: 0.001)
+        XCTAssertLessThan(simd_distance(withSecond.ground, world), 0.01)
     }
 
     /// A near-baseline hit to a far bounce, seen from the first frames after contact.
