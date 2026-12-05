@@ -655,8 +655,11 @@ public final class IndependentLiveEngine {
         if configuration.poseInterval > 0, readsPoses, let frame = full ?? pose, let camera = configuration.camera, let latest = personsStage.latest {
             let found = posesStage.detect(frame, pts: pts, camera: camera, latest: latest)
             traceObserver?(.poses(frame: found.frame, samples: found.samples))
-            if receiverWindow.map({ pts > $0.end + 2 }) ?? true,
-               found.samples.contains(where: { ($0.armUp ?? 0) >= IndependentStrokeRules.PoseServe.raised }),
+            // Open only on a near raised arm, and only after the previous crop window has ended.
+            // Requiring `$0.near` matches poseServes / serveSwings: a far return arm must not open the
+            // far-box crop or burn a cooldown. Dropping the old `end + 2` gate lets a drill's next
+            // near serve (often ~3–4 s later) open a fresh window instead of missing indoor bounce.
+            if Self.shouldOpenReceiverCrop(previousEnd: receiverWindow?.end, pts: pts, samples: found.samples),
                let crop = Self.receiverCrop(camera, width: sourceWidth, height: sourceHeight) {
                 receiverBall.reset()
                 receiverWindow = ReceiverWindow(stream: streamID, start: pts, crop: crop)
@@ -691,6 +694,14 @@ public final class IndependentLiveEngine {
         ball.reset(); receiverBall.reset(); receiverWindow = nil
         shots.reset(); backgroundView = nil; backgroundRebuilds += 1; pictureMovedAt = lastPTS
         traceObserver?(.reset)
+    }
+
+    /// Whether a new far-service-box crop may open at `pts`.
+    /// - After a prior window: only once `pts` is past that window's `end` (no extra cooldown).
+    /// - Trigger: at least one *near* pose sample at or above the serve raised-arm threshold.
+    static func shouldOpenReceiverCrop(previousEnd: Double?, pts: Double, samples: [IndependentPoseSample]) -> Bool {
+        guard previousEnd.map({ pts > $0 }) ?? true else { return false }
+        return samples.contains { $0.near && ($0.armUp ?? 0) >= IndependentStrokeRules.PoseServe.raised }
     }
 
     /// Keep the far service box and the air above it in a chroma-aligned 16:9 crop for one serve.

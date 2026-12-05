@@ -38,6 +38,42 @@ final class IndependentLiveEngineTests: XCTestCase {
         XCTAssertTrue(observe(10, x: 100).isEmpty, "a break requires fresh model observations")
     }
 
+    /// Near raised-arm sample: shoulders y=100, hips y=200 (torso 100), left wrist y=40 → armUp 0.6.
+    private func poseSample(near: Bool, raised: Bool) -> IndependentPoseSample {
+        var joints = [Double](repeating: 0, count: 30)
+        func set(_ j: IndependentPoseSample.Joint, u: Double, v: Double, c: Double = 0.9) {
+            let k = j.rawValue * 3; joints[k] = u; joints[k + 1] = v; joints[k + 2] = c
+        }
+        set(.leftShoulder, u: 100, v: 100); set(.rightShoulder, u: 140, v: 100)
+        set(.leftHip, u: 105, v: 200); set(.rightHip, u: 135, v: 200)
+        set(.leftWrist, u: 90, v: raised ? 40 : 160); set(.rightWrist, u: 150, v: 160)
+        return IndependentPoseSample(near: near, region: [80, 40, 100, 200], joints: joints)
+    }
+
+    func testReceiverCropReopensAfterWindowEndOnlyForNearRaisedArm() {
+        let raised = IndependentStrokeRules.PoseServe.raised
+        XCTAssertGreaterThanOrEqual(poseSample(near: true, raised: true).armUp ?? 0, raised)
+        XCTAssertLessThan(poseSample(near: true, raised: false).armUp ?? 0, raised)
+
+        let end = 12.5
+        // First open (no prior window): near raise opens; far-only raise does not.
+        XCTAssertTrue(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: nil, pts: 10,
+                                                                   samples: [poseSample(near: true, raised: true)]))
+        XCTAssertFalse(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: nil, pts: 10,
+                                                                    samples: [poseSample(near: false, raised: true)]))
+        // During the prior window: blocked even for a near raise.
+        XCTAssertFalse(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: end, pts: end - 0.1,
+                                                                    samples: [poseSample(near: true, raised: true)]))
+        // Immediately after end: near raise reopens (no end+2 dead zone); far raise still blocked.
+        XCTAssertTrue(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: end, pts: end + 0.1,
+                                                                   samples: [poseSample(near: true, raised: true)]))
+        XCTAssertFalse(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: end, pts: end + 0.1,
+                                                                    samples: [poseSample(near: false, raised: true)]))
+        // Drill second serve ~4 s after first open (first end = start+2.5): must reopen before the old end+2 gate.
+        XCTAssertTrue(IndependentLiveEngine.shouldOpenReceiverCrop(previousEnd: 12.5, pts: 14.0,
+                                                                   samples: [poseSample(near: true, raised: true)]))
+    }
+
     func testReceiverCropReadsTheRequestedNV12PixelsAndAgreesWithSourceCoordinates() throws {
         let camera = IndependentPinholeCamera.lookingAt(SIMD3(0, 16, 1.4), from: SIMD3(0, -6, 1.4), f: 1010)
         let crop = try XCTUnwrap(IndependentLiveEngine.receiverCrop(camera, width: 1920, height: 1080))
