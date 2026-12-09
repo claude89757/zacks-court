@@ -24,7 +24,7 @@ import simd
 /// or at the server's baseline under the serve checks).
 /// Results are model estimates, not measurements.
 public enum IndependentShotPipeline {
-    public static let rulesVersion = "independent-shots-v37"
+    public static let rulesVersion = "independent-shots-v38"
 
     /// Median image step of a run of track points, pixels per frame (0 for fewer than two points).
     static func imageSpeed(_ P: [IndependentTrackPoint]) -> Double {
@@ -365,11 +365,10 @@ public enum IndependentShotPipeline {
             if shots[i].reportedSpeedKmh == nil, shots[i].hitterSide == "near",
                let tc = shots[i].poseContact, let l = receiverLandings[tc] {
                 let g = [l.ground.x, l.ground.y, l.ground.z]
-                if seenContactSpeed(i, tc: tc, g: g, tb: l.t) {
-                    shots[i].bounceGround = g; shots[i].tBounce = l.t; shots[i].serveSpeedFrom = "seen contact, receiver crop"
-                    shots[i].nObs = max(shots[i].nObs, l.samples)
-                    continue
-                }
+                let sped = seenContactSpeed(i, tc: tc, g: g, tb: l.t)
+                publishSeenLanding(g, at: l.t, samples: l.samples, sped: sped,
+                                   source: "seen contact, receiver crop", into: &shots[i])
+                if sped { continue }
             }
             guard let tc = shots[i].poseContact, let g = shots[i].bounceGround, let tb = shots[i].tBounce else { continue }
             _ = seenContactSpeed(i, tc: tc, g: g, tb: tb)
@@ -416,9 +415,8 @@ public enum IndependentShotPipeline {
                     && abs(l.ground.x) <= IndependentCourt.doublesHalfWidth + 2
             }).min(by: { $0.t < $1.t }) else { continue }
             let g = [l.ground.x, l.ground.y, l.ground.z]
-            if seenContactSpeed(i, tc: tc, g: g, tb: l.t) {
-                shots[i].bounceGround = g; shots[i].tBounce = l.t; shots[i].serveSpeedFrom = "seen contact, piece bounce"
-            }
+            let sped = seenContactSpeed(i, tc: tc, g: g, tb: l.t)
+            publishSeenLanding(g, at: l.t, sped: sped, source: "seen contact, piece bounce", into: &shots[i])
         }
         // ... and a near serve seen hit and still without a landing (v32): its landing in the far half found from the
         // ball alone, where the bounce tests did not call one (`farHalfLanding`). Night videos: four serves gained a
@@ -427,9 +425,8 @@ public enum IndependentShotPipeline {
             guard let tc = shots[i].poseContact, shots[i].hitterSide == "near", shots[i].bounceGround == nil,
                   let l = farHalfLanding(segmentEvents[shots[i].segment], camera: cameras[shots[i].segment], contact: tc) else { continue }
             let g = [l.ground.x, l.ground.y, l.ground.z]
-            if seenContactSpeed(i, tc: tc, g: g, tb: l.t) {
-                shots[i].bounceGround = g; shots[i].tBounce = l.t; shots[i].serveSpeedFrom = "seen contact, \(l.how)"
-            }
+            let sped = seenContactSpeed(i, tc: tc, g: g, tb: l.t)
+            publishSeenLanding(g, at: l.t, sped: sped, source: "seen contact, \(l.how)", into: &shots[i])
         }
         // a "serve" under 45 km/h is a contact timed too early (a toss glued to the flight) or not a serve (v27):
         // on the two night videos all ten such speeds were wrong, four real serves read at half their speed
@@ -520,6 +517,21 @@ public enum IndependentShotPipeline {
             return (l.t, Q)
         }
         return stops.min { $0.t < $1.t }
+    }
+
+    /// Publish a contact→bounce landing found after a seen serve. When two-point speed applied (`sped`),
+    /// record the ground point and speed source. When speed failed, still keep the landing for HawkEye
+    /// unless the shot already has a tracker bounce (do not recreate the receiver-crop overwrite).
+    static func publishSeenLanding(_ g: [Double], at tb: Double, samples: Int? = nil, sped: Bool, source: String,
+                                   into shot: inout IndependentShotResult) {
+        if sped {
+            shot.bounceGround = g; shot.tBounce = tb
+            if let samples { shot.nObs = max(shot.nObs, samples) }
+            shot.serveSpeedFrom = source
+        } else if shot.bounceGround == nil {
+            shot.bounceGround = g; shot.tBounce = tb; shot.bounceFound = true
+            if let samples { shot.nObs = max(shot.nObs, samples) }
+        }
     }
 
     /// A first bounce seen in the magnified receiver view, with the actual pre-bounce sample count. Both

@@ -79,6 +79,43 @@ final class IndependentShotPipelineTests: XCTestCase {
         XCTAssertNil(IndependentReceiverBounce.find(in: observed + arc(at: 670, steps: -6...5), contact: 10, camera: cam))
     }
 
+    /// A receiver / piece / far-half landing whose two-point speed fails its gates must still publish the
+    /// ground point for HawkEye. Overwriting an existing tracker bounce is still refused.
+    func testSeenLandingIsKeptWhenTwoPointSpeedFails() throws {
+        let ground = [2.0, 17.0, IndependentCourt.ballRadius]
+        func serve() -> IndependentShotResult {
+            var s = IndependentShotResult(hitKind: "observed serve swing", hitterFound: true, bounceFound: false,
+                                          contactUV: [900, 700], hitterSide: "near", tHit: 10, nObs: 0,
+                                          firstFrame: 600, lastFrame: 600)
+            s.stroke = "发球"; s.poseServe = true; s.poseContact = 10
+            return s
+        }
+        var lost = serve()
+        IndependentShotPipeline.publishSeenLanding(ground, at: 10.7, samples: 5, sped: false,
+                                                   source: "seen contact, receiver crop", into: &lost)
+        XCTAssertEqual(lost.bounceGround, ground)
+        XCTAssertEqual(lost.tBounce, 10.7)
+        XCTAssertTrue(lost.bounceFound)
+        XCTAssertEqual(lost.nObs, 5)
+        XCTAssertNil(lost.reportedSpeedKmh)
+        XCTAssertTrue(IndependentShotPipeline.keeps(lost), "a found landing is a row even without speed")
+        let row = try XCTUnwrap(IndependentShotPipeline.rows(from: [lost], streamID: UUID()).first)
+        XCTAssertEqual(row.bounce?.yMeters, 17.0, accuracy: 1e-9)
+
+        var kept = serve()
+        IndependentShotPipeline.publishSeenLanding(ground, at: 10.7, samples: 5, sped: true,
+                                                   source: "seen contact, receiver crop", into: &kept)
+        XCTAssertEqual(kept.serveSpeedFrom, "seen contact, receiver crop")
+        XCTAssertEqual(kept.bounceGround, ground)
+
+        var tracked = serve()
+        tracked.bounceGround = [1.0, 16.0, IndependentCourt.ballRadius]; tracked.tBounce = 10.6; tracked.bounceFound = true
+        IndependentShotPipeline.publishSeenLanding(ground, at: 10.7, samples: 5, sped: false,
+                                                   source: "seen contact, receiver crop", into: &tracked)
+        XCTAssertEqual(tracked.bounceGround, [1.0, 16.0, IndependentCourt.ballRadius], "tracker bounce stays when speed fails")
+        XCTAssertEqual(tracked.tBounce, 10.6)
+    }
+
     /// A near-baseline hit to a far bounce, seen from the first frames after contact.
     func testSyntheticShotGetsABounceAnchoredSpeed() throws {
         let cam = IndependentProjector(camera)
