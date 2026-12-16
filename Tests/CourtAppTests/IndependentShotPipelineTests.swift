@@ -1124,6 +1124,8 @@ final class IndependentShotPipelineTests: XCTestCase {
         var volley = incoming(knee: nil); volley.hitterSide = "near"; volley.tHit = 11.55
         XCTAssertNil(landing([incoming(knee: [11.51, 1.2, 3.5]), volley]), "the near player hit it then")
         XCTAssertNil(landing([incoming(knee: [11.51, 1.2, 3.5], zLast: 1.2)]), "the fit still high at the end")
+        XCTAssertNil(landing([incoming(knee: [11.51, 1.2, 3.5], endsAtHit: true)]),
+                     "chain ended at a hit: knee must not outrank endsAtHit when the near volley is absent")
         let fit = try XCTUnwrap(landing([incoming(knee: nil)]))
         XCTAssertFalse(fit.knee)
         XCTAssertGreaterThan(fit.sigma[1], knee.sigma[1], "a landing brought down is less certain")

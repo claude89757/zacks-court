@@ -455,7 +455,8 @@ public enum IndependentShotPipeline {
     /// (`IndependentShotFlights.tailKnee`), else, when there is no such knee, where its own accepted fit comes down a
     /// few frames past the last observation, low and close to it in the image, unless the flight ends at a hit.
     /// Else, when the flight was followed down to the ground and lost there, its last observation (v35).
-    /// Neither at the net, nor when a near player hits the ball right then (a volley).
+    /// Neither at the net, nor when a near player hits the ball right then (a volley), nor when the chain ends at a hit
+    /// (a low ball struck, not bounced — `tailKnee` can fire on the strike's image slowdown).
     static func incomingLanding(_ i: Int, shots: [IndependentShotResult], camera: IndependentProjector) -> IndependentShotResult.LandEstimate? {
         typealias L = IndependentIncomingLanding
         let s = shots[i], netY = IndependentCourt.netY
@@ -467,8 +468,10 @@ public enum IndependentShotPipeline {
             }
         }
         if let k = d.knee {
+            // `endsAtHit` belongs here too (not only on the fit / v35 paths): the knee branch runs first, and a
+            // strike's image slowdown can look like `tailKnee` when the near volley is missing from `shots`.
             guard onNearHalf(k[1], k[2]), let h = s.fitHit, h.count >= 2, h[1] > netY,
-                  d.zLast <= L.kneeHighZ, d.ahead <= L.kneeAheadFrames,
+                  d.zLast <= L.kneeHighZ, d.ahead <= L.kneeAheadFrames, !d.endsAtHit,
                   !receiverHits(from: k[0] - L.receiverBefore, to: k[0] + L.receiverAfter) else { return nil }
             return landEstimate(t: k[0], x: k[1], y: k[2], vx: d.vx, vy: d.vy, frames: L.kneeSigmaFrames, knee: true, camera: camera)
         }
