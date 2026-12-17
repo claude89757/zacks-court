@@ -1131,6 +1131,22 @@ final class IndependentShotPipelineTests: XCTestCase {
         XCTAssertNil(landing([incoming(knee: nil, endsAtHit: true)]))
         XCTAssertNil(landing([incoming(knee: nil, y: 11)]), "at the net")
 
+        // Low camera: a near stroke whose fitHit collapsed past the net must not get an "incoming" landEstimate
+        // (HawkEye same-half clear keys on hit.y, so the wrong-deep contact would leave a false call).
+        var nearCollapsed = incoming(knee: [11.51, 1.2, 3.5])
+        nearCollapsed.hitterSide = "near"
+        nearCollapsed.fitHit = [0, 16.6, 1]
+        nearCollapsed.descent?.hitY = 16.6
+        XCTAssertNil(landing([nearCollapsed]), "pose-near is not incoming from far")
+        var farIncoming = incoming(knee: [11.51, 1.2, 3.5])
+        farIncoming.hitterSide = "far"
+        farIncoming.fitHit = [0, 16.6, 1]
+        XCTAssertNotNil(landing([farIncoming]), "true far incoming still lands")
+        var unlabeled = incoming(knee: [11.51, 1.2, 3.5])
+        unlabeled.hitterSide = nil
+        unlabeled.fitHit = [0, 23, 1]
+        XCTAssertNotNil(landing([unlabeled]), "nil side still trusts hitY > net")
+
         var shot = incoming(knee: nil); shot.landEstimate = fit
         let row = try XCTUnwrap(IndependentShotPipeline.rows(from: [shot], streamID: UUID(), all: true).first)
         XCTAssertEqual(row.bounce?.reasonCode, .estimate)

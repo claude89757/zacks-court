@@ -456,9 +456,14 @@ public enum IndependentShotPipeline {
     /// few frames past the last observation, low and close to it in the image, unless the flight ends at a hit.
     /// Else, when the flight was followed down to the ground and lost there, its last observation (v35).
     /// Neither at the net, nor when a near player hits the ball right then (a volley).
+    /// A pose-labeled near stroke is never "incoming from far": low cameras often depth-collapse its `fitHit`
+    /// past the net while the ball stayed on the near half; trusting only `hitY > netY` would then emit a
+    /// `landEstimate` that `HawkEye.annotate`'s same-half clear (also keyed on `hit.y`) fails to suppress.
     static func incomingLanding(_ i: Int, shots: [IndependentShotResult], camera: IndependentProjector) -> IndependentShotResult.LandEstimate? {
         typealias L = IndependentIncomingLanding
         let s = shots[i], netY = IndependentCourt.netY
+        // Pose said near: not an incoming far flight, even when the fit contact collapsed past the net.
+        if s.hitterSide == "near" { return nil }
         guard let d = s.descent else { return nil }
         func onNearHalf(_ x: Double, _ y: Double) -> Bool { netY - y >= L.netMargin && y > -8 && abs(x) < 9 }
         func receiverHits(from t0: Double, to t1: Double) -> Bool {
