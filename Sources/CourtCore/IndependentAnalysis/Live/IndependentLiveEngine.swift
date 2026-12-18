@@ -524,7 +524,13 @@ public final class IndependentLiveEngine {
     private let receiverBall: IndependentLiveBallStage
     struct ReceiverWindow: Equatable, Sendable {
         let stream: UUID, start: Double, crop: IndependentBallImageTransform
-        var end: Double { start + 2.5 }
+        /// Far-box crop stays open this long after the raised-arm sample that opened it.
+        /// The window opens on the *first* raised sample (often the toss), while
+        /// `sawToss` looks back 1.35 s before contact and `Swing.flight` allows the
+        /// bounce up to 1.6 s after contact. 2.5 s ended before a late bounce when the
+        /// toss started early; keep toss lead + max flight + a little pose slack.
+        static let duration = 1.35 + IndependentStrokeRules.Swing.flight.upperBound + 0.25
+        var end: Double { start + Self.duration }
     }
     private(set) var receiverWindow: ReceiverWindow?
     private let personsStage: IndependentLivePeople

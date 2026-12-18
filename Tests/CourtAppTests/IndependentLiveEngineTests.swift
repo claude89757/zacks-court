@@ -38,6 +38,22 @@ final class IndependentLiveEngineTests: XCTestCase {
         XCTAssertTrue(observe(10, x: 100).isEmpty, "a break requires fresh model observations")
     }
 
+    /// Window opens at the first raised-arm sample (toss). It must still cover a bounce
+    /// `Swing.flight` after a contact that is itself 1.35 s after that raise (`sawToss` lookback).
+    func testReceiverCropDurationCoversEarlyTossAndLateBounce() {
+        let tossLeadBeforeContact = 1.35
+        let lateBounceAfterContact = IndependentStrokeRules.Swing.flight.upperBound
+        let needed = tossLeadBeforeContact + lateBounceAfterContact
+        XCTAssertGreaterThanOrEqual(
+            IndependentLiveEngine.ReceiverWindow.duration, needed,
+            "crop opened at toss raise must still be open at the slowest serve bounce")
+        let start = 10.0
+        let contact = start + tossLeadBeforeContact
+        let bounce = contact + lateBounceAfterContact
+        XCTAssertLessThanOrEqual(bounce, start + IndependentLiveEngine.ReceiverWindow.duration)
+        XCTAssertEqual(IndependentLiveEngine.ReceiverWindow.duration, needed + 0.25, accuracy: 1e-9)
+    }
+
     func testReceiverCropReadsTheRequestedNV12PixelsAndAgreesWithSourceCoordinates() throws {
         let camera = IndependentPinholeCamera.lookingAt(SIMD3(0, 16, 1.4), from: SIMD3(0, -6, 1.4), f: 1010)
         let crop = try XCTUnwrap(IndependentLiveEngine.receiverCrop(camera, width: 1920, height: 1080))
