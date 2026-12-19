@@ -1293,6 +1293,71 @@ final class IndependentShotPipelineTests: XCTestCase {
         XCTAssertNil(IndependentBallEvents.tossCut(points(.init(p: SIMD3<Double>(-1, 24, 1.6), v: SIMD3<Double>(0, 0.2, 5)), frames: 60)[...]))
     }
 
+    /// Observed-serve claim: when the closest neighbour is a failed fit, a sped far-bounce twin still inside
+    /// the 0.35 s claim window (ΔtHit in [0.25, 0.35)) must not stay as a rally stroke. Live match and flight
+    /// dedupe both use a 0.25 s gate, so both rows would publish — Hawk-Eye then judges baseline IN vs
+    /// service-box OUT on a deep miss past the service line.
+    func testObservedServeAbsorbsInWindowSpedTwinSoHawkEyeUsesServiceBox() throws {
+        let tc = 10.0
+        let deep = 19.5   // past singles service line (~18.29) but inside baseline → rally IN, serve OUT
+        func failedFit() -> IndependentShotResult {
+            var s = IndependentShotResult(hitKind: "hit junction", hitterFound: true, bounceFound: false,
+                                          contactUV: [640, 400], hitterSide: "near", tHit: tc + 0.02, nObs: 6,
+                                          firstFrame: Int((tc + 0.02) * 60), lastFrame: Int((tc + 0.02) * 60) + 8)
+            s.segment = 0; s.accepted = false
+            return s
+        }
+        func spedTwin(delta: Double) -> IndependentShotResult {
+            var s = IndependentShotResult(hitKind: "first observation", hitterFound: true, bounceFound: true,
+                                          contactUV: [700, 500], hitterSide: "near", tHit: tc + delta, nObs: 14,
+                                          firstFrame: Int((tc + delta) * 60), lastFrame: Int((tc + delta) * 60) + 20)
+            s.segment = 0; s.stroke = "正手"; s.accepted = true; s.speedKmh = 102
+            s.bounceGround = [1.0, deep]; s.tBounce = tc + delta + 0.35; s.fitHit = [1.0, 0.3, 2.6]
+            return s
+        }
+
+        var shots = [failedFit(), spedTwin(delta: 0.30)]
+        XCTAssertGreaterThanOrEqual(0.30, 0.25, "twin survives 0.25 s flight dedupe / live match")
+        XCTAssertLessThan(0.30, IndependentShotPipeline.observedServeClaimWindow)
+        XCTAssertNil(shots[0].reportedSpeedKmh)
+        XCTAssertNotNil(shots[1].reportedSpeedKmh)
+        XCTAssertTrue(IndependentShotPipeline.keeps(shots[1]))
+
+        // Claim path: name the failed fit as the observed serve, then absorb the in-window sped twin.
+        shots[0].stroke = "发球"; shots[0].poseServe = true; shots[0].hitterSide = "near"
+        shots[0].poseContact = tc; shots[0].contactT = tc
+        shots[0].bounceGround = [1.0, deep]; shots[0].tBounce = tc + 0.72; shots[0].accepted = true
+        shots[0].fitHit = [1.0, 0.3, 2.6]; shots[0].speedKmh = 150; shots[0].bounceFound = true
+        IndependentShotPipeline.absorbObservedServeInWindowTwins(around: tc, serveIndex: 0, segment: 0, shots: &shots)
+
+        XCTAssertNil(shots[1].bounceGround)
+        XCTAssertNil(shots[1].stroke)
+        XCTAssertNil(shots[1].reportedSpeedKmh)
+        XCTAssertFalse(IndependentShotPipeline.keeps(shots[1]), "absorbed in-window twin must not publish")
+        XCTAssertTrue(IndependentShotPipeline.keeps(shots[0]))
+
+        let settings = HawkEyeSettings(enabled: true, format: .singles, farHalf: true)
+        let stream = UUID()
+        let published = IndependentShotPipeline.rows(from: shots, streamID: stream)
+        XCTAssertEqual(published.count, 1)
+        XCTAssertEqual(published[0].stroke, .serve)
+        let judged = HawkEye.annotate(published[0], settings: settings)
+        XCTAssertEqual(judged.bounce?.hawkEye?.call, .out)
+        XCTAssertEqual(judged.bounce?.hawkEye?.line, .serviceLine)
+        XCTAssertEqual(judged.bounce?.hawkEye?.serve, true)
+
+        // A far return inside the claim window is not the outgoing ball — leave it alone.
+        var withReturn = [failedFit(), spedTwin(delta: 0.30)]
+        withReturn[0].stroke = "发球"; withReturn[0].poseServe = true; withReturn[0].poseContact = tc; withReturn[0].contactT = tc
+        var ret = spedTwin(delta: 0.28)
+        ret.hitterSide = "far"; ret.bounceGround = [1.0, 4.0]
+        withReturn.append(ret)
+        IndependentShotPipeline.absorbObservedServeInWindowTwins(around: tc, serveIndex: 0, segment: 0, shots: &withReturn)
+        XCTAssertEqual(withReturn[2].stroke, "正手")
+        XCTAssertEqual(withReturn[2].bounceGround, [1.0, 4.0])
+        XCTAssertNil(withReturn[1].bounceGround, "near-side sped twin still absorbed")
+    }
+
     /// A rally flight published before a reset is not history for the serve rules after it.
     func testServeAfterAResetIgnoresTheEarlierRally() throws {
         let cam = IndependentProjector(camera)

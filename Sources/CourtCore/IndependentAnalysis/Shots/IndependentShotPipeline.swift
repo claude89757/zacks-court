@@ -351,6 +351,12 @@ public enum IndependentShotPipeline {
                     guard shots[i].reportedSpeedKmh == nil || shots[i].stroke == "发球" else { continue }
                     shots[i].stroke = "发球"; shots[i].poseServe = true; shots[i].hitterSide = "near"
                     shots[i].poseContact = tc; shots[i].contactT = tc; shots[i].poseHand = [hand.x, hand.y]
+                    // Indoor wall gap: claim takes the closest failed-fit piece, but a sped reacquisition
+                    // can still sit inside this 0.35 s window (ΔtHit often in [0.25, 0.35)). Flight dedupe
+                    // and live match both use a 0.25 s gate, so that twin would publish beside the serve
+                    // (baseline Hawk-Eye vs service-box). Strip it here; late fragments past 0.35 s are
+                    // a separate recovery path.
+                    absorbObservedServeInWindowTwins(around: tc, serveIndex: i, segment: k, shots: &shots)
                     continue
                 }
                 let frame = Int((tc * 60).rounded())
@@ -624,6 +630,39 @@ public enum IndependentShotPipeline {
         s.speedContact = r.fitHit; s.speedContactTime = r.tHit
         if r.speedAnchor == .serveBounce {
             s.bounceFound = true; s.bounceGround = r.bounceGround; s.tBounce = r.tBounce
+        }
+    }
+
+    /// Claim proximity for observed-serve recovery onto an existing flight (seconds).
+    static let observedServeClaimWindow = 0.35
+
+    /// Drop a sped (or bounced) reacquisition that still lies inside the observed-serve claim window after
+    /// a failed-fit neighbour took the serve identity. Distinct from absorbing fragments first seen after
+    /// the window: those never enter `nearby` and need a separate late-fragment path.
+    static func absorbObservedServeInWindowTwins(around tc: Double, serveIndex: Int, segment: Int,
+                                                 shots: inout [IndependentShotResult]) {
+        let netY = IndependentCourt.netY
+        for j in shots.indices where j != serveIndex && shots[j].segment == segment {
+            guard shots[j].poseServe != true, shots[j].stroke != "发球" else { continue }
+            // Returns and far-end strokes are not the near server's outgoing ball.
+            guard shots[j].hitterSide != "far" else { continue }
+            let tHit = shots[j].tHit
+            guard abs((shots[j].contactT ?? tHit) - tc) < observedServeClaimWindow else { continue }
+            let farBounce = shots[j].bounceGround.map { $0.count >= 2 && $0[1] > netY } ?? false
+            guard farBounce || shots[j].reportedSpeedKmh != nil else { continue }
+            // Strip publishable anchors so keeps() drops the twin; Hawk-Eye then only sees the serve.
+            shots[j].bounceGround = nil
+            shots[j].tBounce = nil
+            shots[j].bounceFound = false
+            shots[j].bounceSigma = nil
+            shots[j].speedKmh = nil
+            shots[j].vInstKmh = nil
+            shots[j].landSpeedKmh = nil
+            shots[j].accepted = false
+            shots[j].fitHit = nil
+            shots[j].speedContact = nil
+            shots[j].landEstimate = nil
+            shots[j].stroke = nil
         }
     }
 
